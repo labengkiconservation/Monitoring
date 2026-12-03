@@ -84,6 +84,7 @@
   .angka div.merah { border-left-color: var(--koral); }
   .angka div.jingga { border-left-color: var(--jingga); }
   .angka div.kuning { border-left-color: var(--kuning); }
+  .angka div.lebar { grid-column: 1 / -1; }
   .angka b { display: block; font-size: 24px; color: var(--laut); line-height: 1.1; }
   .angka span { font-size: 12px; color: var(--muted); }
   .grafik { background: #fff; border-radius: 10px; padding: 10px; }
@@ -208,6 +209,7 @@
   <div class="angka">
     <div><b id="gCakup">–</b><span>luas grid terjangkau</span></div>
     <div class="kuning"><b id="gSel">–</b><span>sel grid dikunjungi</span></div>
+    <div class="jingga lebar"><b id="gLuas">–</b><span id="gLuasKet">luas terjangkau</span></div>
   </div>
   <p class="ket" id="gCatatan" style="margin-top:8px"></p>
   <div class="grafik tabel-mini"><table id="tGrid"></table></div>
@@ -442,10 +444,12 @@ function gambarGrid(cak) {
 }
 function tampilCakupan(c) {
   gambarGrid(c);
-  if (!c) { $('gCakup').textContent = $('gSel').textContent = '–'; $('gCatatan').textContent = ''; $('tGrid').innerHTML = ''; return; }
+  if (!c) { $('gCakup').textContent = $('gSel').textContent = $('gLuas').textContent = '–'; $('gCatatan').textContent = ''; $('tGrid').innerHTML = ''; return; }
   const satu = v => v.toLocaleString('id-ID', { maximumFractionDigits: 1 });
   $('gCakup').textContent = `${satu(c.persen)}%`;
   $('gSel').textContent = `${c.kunj.length}/${c.sel.length}`;
+  $('gLuas').textContent = `${satu(c.km2Kunj)} km²`;
+  $('gLuasKet').textContent = `luas terjangkau dari total ${satu(c.km2)} km² grid`;
   const belum = c.sel.filter(s => !(s.km > 0)).map(s => s.kode);
   $('gCatatan').textContent = `${satu(c.km2Kunj)} dari ${satu(c.km2)} km² grid 5×5 km. Tiap sel dihitung sekali walau dipatroli berulang.` +
     (belum.length ? ` Belum dikunjungi (${belum.length}): ${belum.join(', ')}.` : ' Semua sel sudah dikunjungi.');
