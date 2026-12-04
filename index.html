@@ -114,6 +114,8 @@
   .tabel-mini th { background: var(--pasir); color: var(--laut); position: sticky; top: 0; font-weight: 600; }
   .tabel-mini td.angka-kanan, .tabel-mini th.angka-kanan { text-align: right; white-space: nowrap; }
   .tabel-mini td.er { font-weight: 700; color: var(--koral); }
+  .tabel-mini td.naik { color: #A8322D; font-weight: 700; }
+  .tabel-mini td.turun { color: #0F6B3E; font-weight: 700; }
   .pop-galeri { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 4px; margin: 6px 0 8px; }
   .pop-foto { padding: 0; border: 0; background: var(--pasir); border-radius: 6px; overflow: hidden; cursor: zoom-in; aspect-ratio: 1; }
   .pop-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -216,10 +218,12 @@
   <h3>Tren encounter rate</h3>
   <div class="baris" style="align-items:end;margin:0 0 6px">
     <div><label for="erSkala" style="margin-top:0">Tampilkan per</label>
-      <select id="erSkala"><option value="bulan">Bulan</option><option value="tahun">Tahun</option></select></div>
+      <select id="erSkala"><option value="bulan">Bulan</option><option value="kuartal">Kuartal</option><option value="tahun">Tahun</option></select></div>
   </div>
   <p class="ket" style="margin:0 0 6px">Temuan unik ÷ km patroli dalam periode itu. Mengikuti filter tahun, bulan, kategori, dan jenis temuan. Tanda × = effort &lt; 1 km.</p>
   <div class="grafik"><canvas id="gER" height="170"></canvas><p class="ket" id="erKosong" style="margin:6px 0 0">Belum ada hari patroli dengan data jarak.</p></div>
+  <p class="ket" id="erRingkas" style="margin:0 0 6px"></p>
+  <div class="grafik tabel-mini"><table id="tER"></table></div>
   <h3 id="judulAktivitas">Aktivitas manusia per bulan</h3>
   <p class="ket" style="margin:0 0 6px">Temuan unik aktivitas manusia ÷ km patroli mitra itu dalam periode yang sama (ikut pilihan "Tampilkan per" di atas). Terbaru di atas.</p>
   <div class="grafik tabel-mini"><table id="tAktivitas"></table></div>
@@ -552,13 +556,14 @@ function effort(f, data) {
   }
   const n = [...unikPer.values()].reduce((s, set) => s + set.size, 0);
   // Encounter rate per periode = total temuan unik / total km patroli dalam periode (hari, bulan, atau tahun).
-  const skala = $('erSkala').value, panjang = { bulan: 7, tahun: 4 }[skala];
+  const skala = $('erSkala').value;
+  const kunci = iso => skala === 'kuartal' ? `${iso.slice(0, 4)}-Q${Math.ceil(+iso.slice(5, 7) / 3)}` : iso.slice(0, skala === 'bulan' ? 7 : 4);
   const kmPer = new Map(), nPer = new Map();
-  for (const x of p) if (x.km > 0) { const k = x.mulai.slice(0, panjang); kmPer.set(k, (kmPer.get(k) || 0) + x.km); }
-  for (const [tgl, set] of unikPer) { const k = tgl.slice(0, panjang); if (kmPer.has(k)) nPer.set(k, (nPer.get(k) || 0) + set.size); }
+  for (const x of p) if (x.km > 0) { const k = kunci(x.mulai); kmPer.set(k, (kmPer.get(k) || 0) + x.km); }
+  for (const [tgl, set] of unikPer) { const k = kunci(tgl); if (kmPer.has(k)) nPer.set(k, (nPer.get(k) || 0) + set.size); }
   const hari = [...kmPer.keys()].sort();
   const temuanHari = hari.map(t => nPer.get(t) || 0);
-  const labelPeriode = t => skala === 'bulan' ? `${NAMA_BULAN[+t.slice(5, 7) - 1].slice(0, 3)} ${t.slice(0, 4)}` : t;
+  const labelPeriode = t => skala === 'bulan' ? `${NAMA_BULAN[+t.slice(5, 7) - 1].slice(0, 3)} ${t.slice(0, 4)}` : skala === 'kuartal' ? `${t.slice(5)} ${t.slice(0, 4)}` : t;
   gambar('gER', 'line', hari.map(labelPeriode), [{
     label: 'Temuan unik per km', data: hari.map((t, i) => +(temuanHari[i] / kmPer.get(t)).toFixed(3)),
     borderColor: TLGC.koral, backgroundColor: TLGC.koral, tension: .25, borderWidth: 2,
@@ -571,6 +576,7 @@ function effort(f, data) {
     } } } }
   });
   $('erKosong').hidden = hari.length > 0;
+  tabelNaikTurun(hari, temuanHari, kmPer, labelPeriode);
   const desimal = v => v.toLocaleString('id-ID', { maximumFractionDigits: v < 10 ? 2 : 1 });
   $('eKm').textContent = p.length ? desimal(km) : '–';
   $('ePatroli').textContent = fmt(p.length);
@@ -580,22 +586,46 @@ function effort(f, data) {
   $('eCatatan').textContent = !p.length ? 'Belum ada data effort untuk filter ini. Effort berasal dari JSON SMART Mobile atau sheet Effort Patrol.'
     : (km < 5 ? 'Effort rendah (< 5 km): encounter rate belum stabil. ' : '') +
       (lain ? `${fmt(lain)} temuan tidak ikut dihitung karena tidak ada data effort di hari itu.` : '');
-  tabelAktivitas(data, perId, skala, panjang, labelPeriode);
+  tabelAktivitas(data, perId, skala, kunci, labelPeriode);
 }
 
-// Rekap aktivitas manusia per periode (bulan/tahun, ikut pilihan grafik) x mitra x jenis aktivitas.
+// Naik/turun temuan per 100 km dibanding periode sebelumnya, plus paruh awal vs paruh akhir.
+// Per 100 km (bukan jumlah mentah) supaya periode dengan jarak patroli berbeda bisa dibandingkan.
+function tabelNaikTurun(per, nPer, kmPer, labelPeriode) {
+  const rate = (n, km) => km > 0 ? n / km * 100 : null;
+  const d = v => v.toLocaleString('id-ID', { maximumFractionDigits: 1 });
+  const ubah = (a, b) => a == null || b == null ? null : a === 0 ? (b === 0 ? 0 : null) : (b - a) / a * 100;
+  const sel = v => v == null ? '<td class="angka-kanan">–</td>' : v === 0 ? '<td class="angka-kanan">tetap</td>'
+    : `<td class="angka-kanan ${v > 0 ? 'naik' : 'turun'}">${v > 0 ? '▲ +' : '▼ −'}${d(Math.abs(v))}%</td>`;
+  const r = per.map((t, i) => rate(nPer[i], kmPer.get(t)));
+  $('tER').innerHTML = per.length
+    ? '<tr><th>Periode</th><th class="angka-kanan">Temuan</th><th class="angka-kanan">Km</th><th class="angka-kanan">Per 100 km</th><th class="angka-kanan">Vs sebelumnya</th></tr>' +
+      per.map((t, i) => `<tr><td>${esc(labelPeriode(t))}</td><td class="angka-kanan">${nPer[i]}</td><td class="angka-kanan">${d(kmPer.get(t))}</td>
+        <td class="angka-kanan er">${d(r[i])}</td>${i ? sel(ubah(r[i - 1], r[i])) : '<td class="angka-kanan">–</td>'}</tr>`).join('')
+    : '';
+  // Paruh awal vs paruh akhir: periode dibagi dua sama banyak; periode tengah (jumlah ganjil) tidak dipakai.
+  const h = Math.floor(per.length / 2);
+  if (h < 1) { $('erRingkas').textContent = ''; return; }
+  const jumlah = (a, b) => { let n = 0, km = 0; for (let i = a; i < b; i++) { n += nPer[i]; km += kmPer.get(per[i]); } return rate(n, km); };
+  const awal = jumlah(0, h), akhir = jumlah(per.length - h, per.length), v = ubah(awal, akhir);
+  const rentang = (a, b) => a === b ? labelPeriode(per[a]) : `${labelPeriode(per[a])} – ${labelPeriode(per[b])}`;
+  $('erRingkas').textContent = `Paruh awal (${rentang(0, h - 1)}) ${d(awal)} → paruh akhir (${rentang(per.length - h, per.length - 1)}) ${d(akhir)} temuan per 100 km: ` +
+    (v == null ? 'belum bisa dibandingkan.' : v === 0 ? 'tetap.' : `${v > 0 ? 'naik' : 'turun'} ${d(Math.abs(v))}%.`);
+}
+
+// Rekap aktivitas manusia per periode (bulan/kuartal/tahun, ikut pilihan grafik) x mitra x jenis aktivitas.
 // Km = total km patroli mitra itu dalam periode, jadi rate tiap mitra tidak tercampur.
-function tabelAktivitas(data, perId, skala, panjang, labelPeriode) {
+function tabelAktivitas(data, perId, skala, kunci, labelPeriode) {
   const kmMitra = new Map();
   for (const x of perId.values()) if (x.km > 0) {
-    const k = `${x.mulai.slice(0, panjang)}|${x.mitra || ''}`;
+    const k = `${kunci(x.mulai)}|${x.mitra || ''}`;
     kmMitra.set(k, (kmMitra.get(k) || 0) + x.km);
   }
   const grup = new Map();
   for (const r of data) {
     const x = r.kategori === 'Aktivitas Manusia' && r.patroli_id && perId.get(r.patroli_id);
     if (!x || !(x.km > 0)) continue;
-    const periode = x.mulai.slice(0, panjang), jenis = r.subkategori || '(tanpa jenis)';
+    const periode = kunci(x.mulai), jenis = r.subkategori || '(tanpa jenis)';
     const k = `${periode}|${x.mitra || ''}|${jenis}`;
     const g = grup.get(k) ?? grup.set(k, { periode, mitra: x.mitra || '', jenis, km: kmMitra.get(`${periode}|${x.mitra || ''}`), unik: new Set() }).get(k);
     // unik per hari patroli + titik/waypoint + jenis
@@ -605,7 +635,7 @@ function tabelAktivitas(data, perId, skala, panjang, labelPeriode) {
   const maks = 200, d = v => v.toLocaleString('id-ID', { maximumFractionDigits: 2 });
   $('judulAktivitas').textContent = `Aktivitas manusia per ${skala}`;
   $('tAktivitas').innerHTML = baris.length
-    ? `<tr><th>${skala === 'bulan' ? 'Bulan' : 'Tahun'}</th><th>Mitra</th><th>Jenis aktivitas</th><th class="angka-kanan">Jumlah</th><th class="angka-kanan">Km</th><th class="angka-kanan">Per km</th></tr>` +
+    ? `<tr><th>${{ bulan: 'Bulan', kuartal: 'Kuartal', tahun: 'Tahun' }[skala]}</th><th>Mitra</th><th>Jenis aktivitas</th><th class="angka-kanan">Jumlah</th><th class="angka-kanan">Km</th><th class="angka-kanan">Per km</th></tr>` +
       baris.slice(0, maks).map(g => `<tr><td>${esc(labelPeriode(g.periode))}</td><td>${esc(g.mitra)}</td><td>${esc(g.jenis)}</td>
         <td class="angka-kanan">${g.unik.size}</td><td class="angka-kanan">${d(g.km)}</td><td class="angka-kanan er">${d(g.unik.size / g.km)}</td></tr>`).join('') +
       (baris.length > maks ? `<tr><td colspan="6">… ${fmt(baris.length - maks)} baris lain; persempit dengan filter.</td></tr>` : '')
