@@ -455,6 +455,8 @@ const Laporan = (() => {
     // Lampiran
     if (N) {
       const MAKS = 500, urut = [...a.temuan].sort((x, y) => x.waktu.localeCompare(y.waktu));
+      // Pemimpin patroli; bila kosong, karyawan pertama yang tercatat.
+      const pemimpin = r => { const p = privP[r.patroli_id]; return p && (p.ketua_tim?.trim() || p.anggota?.split(/[;,]/)[0]?.trim()) || ''; };
       isi.push(new D.Paragraph({ children: [new D.PageBreak()] }), judul('Lampiran. Daftar temuan'),
         tabel(['No', 'Tanggal', 'Kategori', 'Jenis', ...(internal ? ['Nama kapal'] : []), 'Alat tangkap', 'Koordinat', 'Keterangan'],
           urut.slice(0, MAKS).map((r, i) => {
@@ -463,7 +465,7 @@ const Laporan = (() => {
             return [i + 1, tgl(r.waktu), r.kategori,
               r.subkategori === 'Penangkapan Ikan' ? r.subkategori : [r.subkategori, r.spesies_satwa || r.jenis_observasi].filter(Boolean).join(' – '),
               ...(internal ? [namaKapalPrivat(privT[r.id])] : []), alatTangkap(r), `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`,
-              [r.zonasi_kawasan && `Zonasi: ${r.zonasi_kawasan}`, info].filter(Boolean).join('; ')];
+              [r.zonasi_kawasan && `Zonasi: ${r.zonasi_kawasan}`, info, internal && pemimpin(r) && `Pemimpin patroli: ${pemimpin(r)}`].filter(Boolean).join('; ')];
           }), [0]));
       if (N > MAKS) isi.push(para(`… dan ${fmt(N - MAKS)} temuan lain. Persempit filter untuk daftar lengkap.`, { italics: true, color: WARNA.samar }));
 
