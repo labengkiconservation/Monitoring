@@ -222,6 +222,7 @@ const Kelola = (() => {
     $k('kLogin').hidden = admin; $k('kIsi').hidden = !admin; $k('kKeluar').hidden = !session;
     $k('kSiapa').textContent = session ? session.user.email : '';
     if (session && !admin) pesan('kPesanLogin', 'gagal', `Akun <b>${esc(session.user.email)}</b> belum terdaftar sebagai admin. Minta admin menambahkan email ini ke tabel <code>admin</code>.`);
+    if (typeof terapkan === 'function') terapkan(); // statistik khusus admin muncul/hilang
   }
   $k('kFormLogin').addEventListener('submit', async e => {
     e.preventDefault();

@@ -237,6 +237,14 @@
   <div class="grafik"><canvas id="gSpesies" height="260"></canvas></div>
   <h3>Temuan per tim</h3>
   <div class="grafik"><canvas id="gTim" height="170"></canvas></div>
+  <div id="adminStat" hidden>
+    <h3>Anggota patroli <span class="k-privat">khusus admin</span></h3>
+    <p class="ket" id="anggotaKet" style="margin:0 0 6px"></p>
+    <div class="grafik tabel-mini"><table id="tAnggota"></table></div>
+    <h3>Kapal yang dijumpai lebih dari sekali <span class="k-privat">khusus admin</span></h3>
+    <p class="ket" id="kapalKet" style="margin:0 0 6px"></p>
+    <div class="grafik tabel-mini"><table id="tKapalUlang"></table></div>
+  </div>
   <h3>Tindak lanjut temuan</h3>
   <div class="angka">
     <div class="merah"><b id="tlPerlu">–</b><span>perlu tindak lanjut</span></div>
@@ -762,6 +770,74 @@ function terapkan() {
   })), { plugins: { legend: { display: true, position: 'bottom', labels: { boxWidth: 10 } } }, scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, grid: { color: '#dcece5' } } } });
   const zonasi = teratas(hitung(data, r => r.zonasi_kawasan), 8);
   gambar('gZonasi', 'bar', zonasi.map(z => z[0]), [{ data: zonasi.map(z => z[1]), backgroundColor: TLGC.mangrove, borderRadius: 3 }], horizontal);
+  statAdmin(f, data);
+}
+
+// Khusus admin: nama anggota patroli & nama kapal ada di kolom privat, dibaca lewat sesi admin.
+let tokenAdmin = 0;
+async function statAdmin(f, data) {
+  const t = ++tokenAdmin;
+  const admin = await Kelola.adminAktif().catch(() => false);
+  if (t !== tokenAdmin) return;
+  if (!admin) { $('adminStat').hidden = true; return; }
+  const p = patroli.filter(x => patroliCocok(f, x));
+  const priv = await Kelola.dataPrivat(data.map(r => r.id), p.map(x => x.id)).catch(() => null);
+  if (t !== tokenAdmin || !priv) return;
+  $('adminStat').hidden = false;
+  tabelAnggota(p, priv.patroli);
+  tabelKapalUlang(data, priv.temuan);
+}
+
+const tglTampil = iso => iso ? `${+iso.slice(8, 10)} ${NAMA_BULAN[+iso.slice(5, 7) - 1].slice(0, 3)} ${iso.slice(0, 4)}` : '–';
+function tabelAnggota(p, priv) {
+  const org = new Map(); let tanpaNama = 0;
+  for (const x of p) {
+    const ketua = priv[x.id]?.ketua_tim?.trim();
+    const nama = [ketua, ...String(priv[x.id]?.anggota || '').split(/[;,]/)].map(s => s?.trim()).filter(Boolean);
+    if (!nama.length) { tanpaNama++; continue; }
+    for (const k of new Set(nama.map(n => n.toLowerCase()))) {
+      const o = org.get(k) ?? org.set(k, { nama: nama.find(n => n.toLowerCase() === k), patroli: 0, ketua: 0, km: 0, akhir: '' }).get(k);
+      o.patroli++; o.km += x.km || 0;
+      if (ketua?.toLowerCase() === k) o.ketua++;
+      if ((x.mulai || '') > o.akhir) o.akhir = x.mulai;
+    }
+  }
+  const baris = [...org.values()].sort((a, b) => b.patroli - a.patroli || b.km - a.km);
+  const kmF = v => v.toLocaleString('id-ID', { maximumFractionDigits: 0 });
+  $('anggotaKet').textContent = (baris.length ? `${baris.length} orang. Paling aktif: ${baris[0].nama} (${fmt(baris[0].patroli)} patroli, ${kmF(baris[0].km)} km). ` : 'Belum ada nama anggota untuk filter ini. ') +
+    (tanpaNama ? `${fmt(tanpaNama)} patroli belum punya nama anggota (data SMART Mobile hanya menyimpan kode anggota).` : '');
+  $('tAnggota').innerHTML = baris.length ? '<tr><th>Nama</th><th class="angka-kanan">Patroli</th><th class="angka-kanan">Sebagai ketua</th><th class="angka-kanan">Km</th><th>Terakhir</th></tr>' +
+    baris.map(o => `<tr><td>${esc(o.nama)}</td><td class="angka-kanan">${fmt(o.patroli)}</td><td class="angka-kanan">${fmt(o.ketua)}</td><td class="angka-kanan">${kmF(o.km)}</td><td>${esc(tglTampil(o.akhir))}</td></tr>`).join('') : '';
+}
+
+// Nama kapal ditulis bebas oleh tim ("Km radit", "KM Radit", "Radit"): dibandingkan tanpa awalan KM dan tanpa spasi.
+const kunciKapal = s => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').trim().replace(/^(kmn?|kapal|kp|mv)\s+/, '').replace(/\s+/g, '');
+const BUKAN_NAMA_KAPAL = /^(kosong|tt|tidak|tdk|-)/i, SUDAH_DILAPORKAN = /^(sud?ah?|semua)\b/i;
+function tabelKapalUlang(data, priv) {
+  const grup = new Map(); let nNama = 0, sudah = 0;
+  for (const r of data) {
+    const nama = (priv[r.id]?.nama_kapal || (priv[r.id]?.info_lain || '').match(/Nama Kapal(?: Penangkapan)?:\s*([^;]+)/i)?.[1] || '').trim();
+    if (!nama || BUKAN_NAMA_KAPAL.test(nama)) continue;
+    if (SUDAH_DILAPORKAN.test(nama)) { sudah++; continue; }
+    nNama++;
+    const k = kunciKapal(nama);
+    const g = grup.get(k) ?? grup.set(k, { nama, wp: new Map() }).get(k);
+    // Beberapa observasi di satu waypoint = satu perjumpaan.
+    const wp = r.waypoint_id || `${r.waktu}|${r.lon}|${r.lat}`;
+    const e = g.wp.get(wp) ?? g.wp.set(wp, { tgl: r.waktu.slice(0, 10), langgar: false, nakhoda: new Set() }).get(wp);
+    if (r.pelanggaran) e.langgar = true;
+    if (priv[r.id]?.nakhoda) e.nakhoda.add(priv[r.id].nakhoda.trim());
+  }
+  const baris = [...grup.values()].map(g => {
+    const j = [...g.wp.values()];
+    return { nama: g.nama, n: j.length, hari: unik(j.map(e => e.tgl)), langgar: j.filter(e => e.langgar).length, nakhoda: unik(j.flatMap(e => [...e.nakhoda])) };
+  }).filter(b => b.n > 1).sort((a, b) => b.hari.length - a.hari.length || b.n - a.n);
+  const beda = baris.filter(b => b.hari.length > 1).length;
+  $('kapalKet').textContent = `${fmt(nNama)} temuan mencatat nama kapal (${fmt(grup.size)} kapal). ${fmt(baris.length)} kapal dijumpai lebih dari sekali, ${fmt(beda)} di antaranya di hari berbeda.` +
+    (sudah ? ` ${fmt(sudah)} catatan hanya menulis "sudah pernah dilaporkan" tanpa nama kapal.` : '') + ' Nama ditulis bebas oleh tim: cocokkan dengan foto sebelum ditindaklanjuti.';
+  $('tKapalUlang').innerHTML = baris.length ? '<tr><th>Kapal (nakhoda)</th><th class="angka-kanan">Kali</th><th class="angka-kanan">Hari</th><th class="angka-kanan">Langgar</th><th>Tanggal</th></tr>' +
+    baris.map(b => `<tr><td><b>${esc(b.nama)}</b>${b.nakhoda.length ? `<br><span class="ket">${esc(b.nakhoda.join(', '))}</span>` : ''}</td><td class="angka-kanan">${fmt(b.n)}</td>
+      <td class="angka-kanan ${b.hari.length > 1 ? 'naik' : ''}">${fmt(b.hari.length)}</td><td class="angka-kanan">${fmt(b.langgar)}</td><td>${b.hari.map(tglTampil).map(esc).join('<br>')}</td></tr>`).join('') : '';
 }
 
 function isiSelect(el, nilai) { nilai.forEach(v => el.add(new Option(v, v))); }
@@ -830,7 +906,7 @@ function legenda() {
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="impor.js?v=20261126b"></script>
-<script src="kelola.js?v=20261126a"></script>
+<script src="kelola.js?v=20261206a"></script>
 <script src="laporan.js?v=20261126c"></script>
 <script>
 $('btnKelola').addEventListener('click', () => Kelola.buka());
