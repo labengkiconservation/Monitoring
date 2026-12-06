@@ -1,6 +1,6 @@
 // Laporan Word (.docx) dari data yang sedang difilter, dibuat di browser dengan pustaka docx (dimuat saat dipakai).
 // Narasi disusun dari kalimat pola + angka (tanpa AI). Versi internal (admin login) menambah kolom privat.
-// Memakai global index.html: semua, patroli, filter, periodeCocok, labelRentang, NAMA_BULAN, TLGC, WARNA_KAT, WARNA_ZONA, WARNA_HABITAT, lapisZona, unik, fmt.
+// Memakai global index.html: semua, patroli, urlFoto, rekapAnggota, namaKapalPrivat, filter, periodeCocok, labelRentang, NAMA_BULAN, TLGC, WARNA_KAT, WARNA_ZONA, WARNA_HABITAT, lapisZona, unik, fmt.
 const Laporan = (() => {
   let docxSiap;
   const muatDocx = () => docxSiap ??= new Promise((ok, gagal) => {
@@ -246,6 +246,21 @@ const Laporan = (() => {
     return { data: await kePng(c), w: W, h: H };
   }
 
+  // Foto temuan dari bucket publik, diperkecil (JPEG) supaya file Word tetap ringan.
+  async function fotoKecil(path, maks = 900) {
+    try {
+      const res = await fetch(urlFoto(path)); if (!res.ok) return null;
+      const img = await createImageBitmap(await res.blob());
+      const k = Math.min(1, maks / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .8));
+      return { data: new Uint8Array(await blob.arrayBuffer()), w: c.width, h: c.height };
+    } catch { return null; } // foto hilang/rusak: dilewati, laporan tetap jadi
+  }
+  // Alat tangkap: jenis temuan Penangkapan Ikan (SMART), atau muatan kapal yang dicatat tim.
+  const alatTangkap = r => (r.subkategori === 'Penangkapan Ikan' ? r.jenis_observasi : r.kapal?.alat)?.split('>').pop().trim() || null; // data HP: 'Penangkapan ikan > Jaring troll'
+
   // ---------- dokumen ----------
   async function buat({ internal = false } = {}) {
     await muatDocx();
@@ -345,6 +360,15 @@ const Laporan = (() => {
           urut.map(s => [s.kode, d1(s.km), s.patroli.size, s.bulan.size, s.temuan]), [1, 2, 3, 4]));
         if (belum.length) isi.push(jarak(), para(`Sel yang belum dikunjungi (${belum.length}): ${belum.join(', ')}.`));
       }
+      // Nama anggota ada di kolom privat: hanya versi internal.
+      if (internal) {
+        const { baris: org, tanpaNama } = rekapAnggota(a.pat, privP);
+        isi.push(judul('Anggota patroli yang terlibat', 2));
+        if (org.length) isi.push(
+          para(`**${org.length} orang** terlibat dalam ${fmt(a.pat.length - tanpaNama)} patroli yang mencatat nama anggota. Paling aktif: **${org[0].nama}** (${fmt(org[0].patroli)} patroli, ${d1(org[0].km)} km).`),
+          tabel(['Nama', 'Patroli', 'Sebagai ketua', 'Km', 'Patroli terakhir'], org.map(o => [o.nama, o.patroli, o.ketua, d1(o.km), tgl(o.akhir)]), [1, 2, 3]));
+        if (tanpaNama) isi.push(para(`${fmt(tanpaNama)} patroli belum punya data anggota (data SMART Mobile yang kodenya belum diberi nama di Kamus Kode).`, { italics: true, color: WARNA.samar }));
+      }
     }
 
     // 3. Peta
@@ -426,16 +450,47 @@ const Laporan = (() => {
       para('**Encounter rate** = jumlah temuan unik ÷ km patroli. Temuan unik dihitung sekali per titik (waypoint), kategori, dan jenis dalam satu hari patroli. Hanya temuan yang terhubung ke data patroli yang ikut dihitung. Upaya di bawah 5 km membuat angka ini belum stabil.'),
       para('**Cakupan grid** = luas sel grid 5×5 km yang dilewati jalur patroli ÷ luas seluruh grid. Jalur dipecah tiap ±25 m dan tiap potongan masuk ke sel tempat titik tengahnya berada. Sel yang dipatroli berulang tetap dihitung sekali; km jalur, jumlah patroli, dan jumlah bulan per sel menunjukkan intensitas.'),
       para(fb ? `Pembanding pada ringkasan adalah ${labelPeriode(fb)}, periode dengan panjang yang sama tepat sebelum periode laporan.` : 'Ringkasan tidak memakai pembanding karena periode mencakup bulan yang sama di beberapa tahun.'),
-      para('Zonasi pada tabel adalah catatan tim di lapangan, bukan hasil tumpang susun peta. Habitat bentik dari Allen Coral Atlas (2020) menunjukkan sebaran habitat, bukan tutupan karang hidup.'));
+      para('Zonasi pada tabel (kolom Keterangan di lampiran) adalah catatan tim di lapangan, bukan hasil tumpang susun peta. Habitat bentik dari Allen Coral Atlas (2020) menunjukkan sebaran habitat, bukan tutupan karang hidup.'));
 
     // Lampiran
     if (N) {
       const MAKS = 500, urut = [...a.temuan].sort((x, y) => x.waktu.localeCompare(y.waktu));
       isi.push(new D.Paragraph({ children: [new D.PageBreak()] }), judul('Lampiran. Daftar temuan'),
-        tabel(['No', 'Tanggal', 'Kategori', 'Jenis', 'Zonasi', 'Koordinat', ...(internal ? ['Keterangan'] : [])],
-          urut.slice(0, MAKS).map((r, i) => [i + 1, tgl(r.waktu), r.kategori, [r.subkategori, r.spesies_satwa || r.jenis_observasi].filter(Boolean).join(' – '),
-            r.zonasi_kawasan, `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`, ...(internal ? [privT[r.id]?.info_lain] : [])]), [0]));
+        tabel(['No', 'Tanggal', 'Kategori', 'Jenis', ...(internal ? ['Nama kapal'] : []), 'Alat tangkap', 'Koordinat', 'Keterangan'],
+          urut.slice(0, MAKS).map((r, i) => {
+            // "Nama kapal: ..." sudah punya kolom sendiri; sisa info privat tetap di Keterangan bersama zonasi.
+            const info = internal ? (privT[r.id]?.info_lain || '').split(';').map(x => x.trim()).filter(x => x && !/^Nama Kapal/i.test(x)).join('; ') : '';
+            return [i + 1, tgl(r.waktu), r.kategori,
+              r.subkategori === 'Penangkapan Ikan' ? r.subkategori : [r.subkategori, r.spesies_satwa || r.jenis_observasi].filter(Boolean).join(' – '),
+              ...(internal ? [namaKapalPrivat(privT[r.id])] : []), alatTangkap(r), `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`,
+              [r.zonasi_kawasan && `Zonasi: ${r.zonasi_kawasan}`, info].filter(Boolean).join('; ')];
+          }), [0]));
       if (N > MAKS) isi.push(para(`… dan ${fmt(N - MAKS)} temuan lain. Persempit filter untuk daftar lengkap.`, { italics: true, color: WARNA.samar }));
+
+      // Foto temuan terfilter; nomor sama dengan tabel lampiran.
+      const MAKS_FOTO = 80, adaFoto = urut.slice(0, MAKS).map((r, i) => ({ r, no: i + 1 })).filter(x => x.r.foto?.length);
+      const daftarFoto = adaFoto.flatMap(x => x.r.foto.map(path => ({ ...x, path }))).slice(0, MAKS_FOTO);
+      const img = [];
+      for (let i = 0; i < daftarFoto.length; i += 6) img.push(...await Promise.all(daftarFoto.slice(i, i + 6).map(x => fotoKecil(x.path))));
+      const siap = daftarFoto.map((x, i) => ({ ...x, img: img[i] })).filter(x => x.img);
+      if (siap.length) {
+        const kotak = ({ r, no, img: m }) => {
+          const k = Math.min(300 / m.w, 260 / m.h);
+          const kapal = internal && namaKapalPrivat(privT[r.id]);
+          return new D.TableCell({ width: { size: 50, type: D.WidthType.PERCENTAGE }, margins: { top: 80, bottom: 80, left: 80, right: 80 }, children: [
+            new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: [new D.ImageRun({ data: m.data, transformation: { width: Math.round(m.w * k), height: Math.round(m.h * k) } })] }),
+            new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: runs(`**No ${no}** · ${tgl(r.waktu)} · ${[r.subkategori, alatTangkap(r) || r.spesies_satwa].filter(Boolean).join(' – ')}${kapal ? ` · ${kapal}` : ''}`, { size: 16, color: WARNA.samar }) })] });
+        };
+        const kosong = () => new D.TableCell({ children: [new D.Paragraph('')] });
+        const baris = [];
+        for (let i = 0; i < siap.length; i += 2) baris.push(new D.TableRow({ cantSplit: true, children: [kotak(siap[i]), siap[i + 1] ? kotak(siap[i + 1]) : kosong()] }));
+        isi.push(judul('Lampiran. Foto temuan'),
+          para(`${fmt(siap.length)} foto dari ${fmt(new Set(siap.map(x => x.no)).size)} temuan. Nomor sama dengan tabel daftar temuan.`),
+          new D.Table({ width: { size: 100, type: D.WidthType.PERCENTAGE }, rows: baris,
+            borders: { top: batas, bottom: batas, left: batas, right: batas, insideHorizontal: batas, insideVertical: batas } }));
+        const sisa = adaFoto.reduce((n, x) => n + x.r.foto.length, 0) - siap.length;
+        if (sisa > 0) isi.push(para(`${fmt(sisa)} foto lain tidak dimuat (batas ${MAKS_FOTO} foto, atau foto tidak bisa diambil). Persempit filter untuk melihatnya.`, { italics: true, color: WARNA.samar }));
+      }
     }
 
     const kop = new D.Header({ children: [new D.Paragraph({ alignment: D.AlignmentType.RIGHT, children: [

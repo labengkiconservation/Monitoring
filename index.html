@@ -789,7 +789,8 @@ async function statAdmin(f, data) {
 }
 
 const tglTampil = iso => iso ? `${+iso.slice(8, 10)} ${NAMA_BULAN[+iso.slice(5, 7) - 1].slice(0, 3)} ${iso.slice(0, 4)}` : '–';
-function tabelAnggota(p, priv) {
+// Dipakai juga oleh laporan.js. priv = { id patroli: { ketua_tim, anggota } } dari Kelola.dataPrivat.
+function rekapAnggota(p, priv) {
   const org = new Map(); let tanpaNama = 0;
   for (const x of p) {
     const ketua = priv[x.id]?.ketua_tim?.trim();
@@ -802,7 +803,10 @@ function tabelAnggota(p, priv) {
       if ((x.mulai || '') > o.akhir) o.akhir = x.mulai;
     }
   }
-  const baris = [...org.values()].sort((a, b) => b.patroli - a.patroli || b.km - a.km);
+  return { baris: [...org.values()].sort((a, b) => b.patroli - a.patroli || b.km - a.km), tanpaNama };
+}
+function tabelAnggota(p, priv) {
+  const { baris, tanpaNama } = rekapAnggota(p, priv);
   const kmF = v => v.toLocaleString('id-ID', { maximumFractionDigits: 0 });
   $('anggotaKet').textContent = (baris.length ? `${baris.length} orang. Paling aktif: ${baris[0].nama} (${fmt(baris[0].patroli)} patroli, ${kmF(baris[0].km)} km). ` : 'Belum ada nama anggota untuk filter ini. ') +
     (tanpaNama ? `${fmt(tanpaNama)} patroli HP belum punya data anggota: unggah ulang file JSON-nya, lalu beri nama kode anggota di Kelola Data > Kamus Kode.` : '');
@@ -813,10 +817,12 @@ function tabelAnggota(p, priv) {
 // Nama kapal ditulis bebas oleh tim ("Km radit", "KM Radit", "Radit"): dibandingkan tanpa awalan KM dan tanpa spasi.
 const kunciKapal = s => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').trim().replace(/^(kmn?|kapal|kp|mv)\s+/, '').replace(/\s+/g, '');
 const BUKAN_NAMA_KAPAL = /^(kosong|tt|tidak|tdk|-)/i, SUDAH_DILAPORKAN = /^(sud?ah?|semua)\b/i;
+// Nama kapal dari data privat: atribut SMART Desktop, atau "Nama Kapal: ..." di info_lain (data HP). Dipakai juga oleh laporan.js.
+const namaKapalPrivat = t => (t?.nama_kapal || (t?.info_lain || '').match(/Nama Kapal(?: Penangkapan)?:\s*([^;]+)/i)?.[1] || '').trim();
 function tabelKapalUlang(data, priv) {
   const grup = new Map(); let nNama = 0, sudah = 0;
   for (const r of data) {
-    const nama = (priv[r.id]?.nama_kapal || (priv[r.id]?.info_lain || '').match(/Nama Kapal(?: Penangkapan)?:\s*([^;]+)/i)?.[1] || '').trim();
+    const nama = namaKapalPrivat(priv[r.id]);
     if (!nama || BUKAN_NAMA_KAPAL.test(nama)) continue;
     if (SUDAH_DILAPORKAN.test(nama)) { sudah++; continue; }
     nNama++;
@@ -907,7 +913,7 @@ function legenda() {
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="impor.js?v=20261206e"></script>
 <script src="kelola.js?v=20261206f"></script>
-<script src="laporan.js?v=20261126c"></script>
+<script src="laporan.js?v=20261206a"></script>
 <script>
 $('btnKelola').addEventListener('click', () => Kelola.buka());
 // Laporan mengikuti filter aktif. Admin yang login boleh memilih versi internal (dengan kolom privat).
