@@ -316,11 +316,15 @@ const Impor = (() => {
       if (jalur.some(([x, y]) => !dalamBatas(x, y))) masalah.push(`Patroli ${id.slice(0, 8)}: ada titik jalur di luar Indonesia.`);
 
       ['SMART_Team', 'SMART_Mandate', 'SMART_PatrolTransport'].forEach(k => s0[k] && catat(s0[k], JENIS_PREFIX[s0[k].split(':')[0] + ':'] || 'lain'));
+      // Anggota patroli di HP hanya berupa kode SMART (e:...); namanya diisi admin lewat kamus.
+      const kodeAnggota = Object.keys(s0).filter(k => k.startsWith('e:') && s0[k] === true);
+      const kodeKetua = typeof s0.SMART_Leader === 'string' && s0.SMART_Leader.startsWith('e:') ? s0.SMART_Leader : null;
+      [...new Set([kodeKetua, ...kodeAnggota])].forEach(k => catat(k, 'anggota', k === kodeKetua ? 'ketua tim' : 'anggota patroli'));
       const obs = fs.filter(f => f.properties.sighting.SMART_ObservationType === 'Observation');
       patroli.push({
         id, kodeTim: s0.SMART_Team || null, kodeMandat: s0.SMART_Mandate || null, kodeTransportasi: s0.SMART_PatrolTransport || null,
         tujuan: (typeof s0.SMART_Objective === 'string' && s0.SMART_Objective.trim()) || null,
-        jumlah_anggota: Object.entries(s0).filter(([k, v]) => k.startsWith('e:') && v === true).length || null,
+        kodeKetua, kodeAnggota, jumlah_anggota: kodeAnggota.length || null,
         mulai: waktuLokal(mulai), selesai: waktuLokal(selesai),
         durasi_aktif_menit: Math.round(aktifMs / 600) / 100,
         jarak_m: Object.keys(legMaks).length ? Math.round(Object.values(legMaks).reduce((x, y) => x + y, 0) * 10) / 10 : null,
@@ -408,7 +412,7 @@ const Impor = (() => {
   function susunJson(h, kamus, kawasan) {
     const patroli = h.patroli.map(p => {
       const kode = { kode_tim: p.kodeTim, kode_mandat: p.kodeMandat, kode_transportasi: p.kodeTransportasi };
-      return { id: p.id, kawasan, tujuan: p.tujuan, ...kode, ...labelPatroli(kode, kamus), jumlah_anggota: p.jumlah_anggota, mulai: p.mulai, selesai: p.selesai,
+      return { id: p.id, kawasan, tujuan: p.tujuan, ...kode, ...labelPatroli(kode, kamus), ketua_tim: p.kodeKetua, anggota: p.kodeAnggota.join('; ') || null, jumlah_anggota: p.jumlah_anggota, mulai: p.mulai, selesai: p.selesai,
         durasi_aktif_menit: p.durasi_aktif_menit, jarak_m: p.jarak_m, jarak_jalur_m: p.jarak_jalur_m, jalur: p.jalur };
     });
     // Observasi "Posisi" (mulai/istirahat/lanjut/selesai) bukan temuan: sudah tercatat di data patroli, sama seperti impor GeoJSON.

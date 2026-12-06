@@ -805,7 +805,7 @@ function tabelAnggota(p, priv) {
   const baris = [...org.values()].sort((a, b) => b.patroli - a.patroli || b.km - a.km);
   const kmF = v => v.toLocaleString('id-ID', { maximumFractionDigits: 0 });
   $('anggotaKet').textContent = (baris.length ? `${baris.length} orang. Paling aktif: ${baris[0].nama} (${fmt(baris[0].patroli)} patroli, ${kmF(baris[0].km)} km). ` : 'Belum ada nama anggota untuk filter ini. ') +
-    (tanpaNama ? `${fmt(tanpaNama)} patroli belum punya nama anggota (data SMART Mobile hanya menyimpan kode anggota).` : '');
+    (tanpaNama ? `${fmt(tanpaNama)} patroli HP belum punya data anggota: unggah ulang file JSON-nya, lalu beri nama kode anggota di Kelola Data > Kamus Kode.` : '');
   $('tAnggota').innerHTML = baris.length ? '<tr><th>Nama</th><th class="angka-kanan">Patroli</th><th class="angka-kanan">Sebagai ketua</th><th class="angka-kanan">Km</th><th>Terakhir</th></tr>' +
     baris.map(o => `<tr><td>${esc(o.nama)}</td><td class="angka-kanan">${fmt(o.patroli)}</td><td class="angka-kanan">${fmt(o.ketua)}</td><td class="angka-kanan">${kmF(o.km)}</td><td>${esc(tglTampil(o.akhir))}</td></tr>`).join('') : '';
 }
@@ -905,8 +905,8 @@ function legenda() {
 })();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="impor.js?v=20261126b"></script>
-<script src="kelola.js?v=20261206a"></script>
+<script src="impor.js?v=20261206b"></script>
+<script src="kelola.js?v=20261206c"></script>
 <script src="laporan.js?v=20261126c"></script>
 <script>
 $('btnKelola').addEventListener('click', () => Kelola.buka());

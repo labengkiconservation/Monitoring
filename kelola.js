@@ -350,10 +350,11 @@ const Kelola = (() => {
   });
 
   // ---------- input JSON SMART Mobile ----------
-  const URUT_JENIS = ['tim', 'kategori', 'atribut', 'pilihan', 'mandat', 'transportasi', 'lain'];
+  const URUT_JENIS = ['anggota', 'tim', 'kategori', 'atribut', 'pilihan', 'mandat', 'transportasi', 'lain'];
   const jenisKode = k => k.startsWith('c:') ? 'kategori' : k.startsWith('a:') ? 'atribut' : /^[lt]:/.test(k) ? 'pilihan'
-    : k.startsWith('pt:') ? 'tim' : k.startsWith('pm:') ? 'mandat' : k.startsWith('tt:') ? 'transportasi' : 'lain';
+    : k.startsWith('e:') ? 'anggota' : k.startsWith('pt:') ? 'tim' : k.startsWith('pm:') ? 'mandat' : k.startsWith('tt:') ? 'transportasi' : 'lain';
   const pendek = k => k.length > 14 ? k.slice(0, 12) + '…' : k;
+  const KODE_ANGGOTA = /e:[0-9a-f]{32}/g;
   let kamus = {}, jsonHasil = null, draf = {};
   const kamusEfektif = () => {
     const k = { ...kamus };
@@ -409,11 +410,6 @@ const Kelola = (() => {
     $k('kJMasalah').innerHTML = h.masalah.length ? `<div class="k-pesan info">${h.masalah.map(esc).join('<br>')}</div>` : '';
     $k('kJDaftarKawasan').innerHTML = unik(semua.map(r => r.kawasan)).map(k => `<option value="${esc(k)}">`).join('');
     if (!$k('kJKawasan').value) $k('kJKawasan').value = (file.name.match(/^([a-z0-9 ]+?)_SMDATA/i)?.[1] || '').replace(/^./, c => c.toUpperCase());
-    $k('kJPatroli').innerHTML = '<tr><th>ID</th><th>Tujuan</th><th>Mulai</th><th>Selesai</th><th>Durasi aktif</th><th>Jarak SMART</th><th>Jarak jalur GPS</th><th>Anggota</th><th>Temuan</th><th>Titik jalur</th></tr>' +
-      h.patroli.map(p => `<tr><td title="${esc(p.id)}">${esc(p.id.slice(0, 8))}</td><td>${esc(p.tujuan || '–')}</td><td>${tglTampil(p.mulai)}</td><td>${tglTampil(p.selesai)}</td>
-        <td>${Math.floor(p.durasi_aktif_menit / 60)} j ${Math.round(p.durasi_aktif_menit % 60)} m</td>
-        <td>${p.jarak_m == null ? '–' : (p.jarak_m / 1000).toFixed(2) + ' km'}</td><td>${(p.jarak_jalur_m / 1000).toFixed(2)} km</td>
-        <td>${p.jumlah_anggota ?? '–'}</td><td>${p.nObs}</td><td>${p.nTitik}</td></tr>`).join('');
     gambarKodeJson();
     $k('kJUnggah').disabled = false; $k('kJBatal').disabled = false; pesan('kJPesan', '', '');
     $k('kPratinjauJson').hidden = false;
@@ -429,7 +425,18 @@ const Kelola = (() => {
     $k('kJKode').innerHTML = kepalaKode + daftar.map(([kode, e]) => barisKode(kode, e.jenis, konteks(kode, e), k)).join('');
     gambarContohJson();
   }
+  // Ikut diperbarui saat nama kode anggota diisi di tabel kode.
+  function gambarPatroliJson() {
+    const k = kamusEfektif(), nama = kode => kode && (k[kode]?.label || `kode ${kode.slice(2, 8)}`);
+    const h = jsonHasil;
+    $k('kJPatroli').innerHTML = '<tr><th>ID</th><th>Tujuan</th><th>Mulai</th><th>Selesai</th><th>Durasi aktif</th><th>Jarak SMART</th><th>Jarak jalur GPS</th><th>Ketua tim</th><th>Anggota</th><th>Temuan</th><th>Titik jalur</th></tr>' +
+      h.patroli.map(p => `<tr><td title="${esc(p.id)}">${esc(p.id.slice(0, 8))}</td><td>${esc(p.tujuan || '–')}</td><td>${tglTampil(p.mulai)}</td><td>${tglTampil(p.selesai)}</td>
+        <td>${Math.floor(p.durasi_aktif_menit / 60)} j ${Math.round(p.durasi_aktif_menit % 60)} m</td>
+        <td>${p.jarak_m == null ? '–' : (p.jarak_m / 1000).toFixed(2) + ' km'}</td><td>${(p.jarak_jalur_m / 1000).toFixed(2)} km</td>
+        <td>${esc(nama(p.kodeKetua) || '–')}</td><td>${p.kodeAnggota.length ? esc(p.kodeAnggota.map(nama).join(', ')) : '–'}</td><td>${p.nObs}</td><td>${p.nTitik}</td></tr>`).join('');
+  }
   function gambarContohJson() {
+    gambarPatroliJson();
     const kw = $k('kJKawasan').value.trim() || '(kawasan)';
     const { temuan } = Impor.susunJson(jsonHasil, kamusEfektif(), kw);
     const kol = ['waktu', 'tim', 'kategori', 'subkategori', 'spesies_satwa', 'jenis_observasi', 'jumlah', 'info_lain'];
@@ -465,6 +472,11 @@ const Kelola = (() => {
       const { data: p, error: eP } = await sb.from('patroli').upsert(s.patroli.map(r => ({ ...r, batch_id: batch })), { onConflict: 'id', ignoreDuplicates: true }).select('id');
       if (eP) throw eP;
       nPatroli = p.length;
+      // Patroli lama yang diunggah sebelum kode anggota disimpan: isi ketua & anggota yang masih kosong.
+      for (const r of s.patroli.filter(r => r.ketua_tim || r.anggota)) {
+        const { error } = await sb.from('patroli').update({ ketua_tim: r.ketua_tim, anggota: r.anggota }).eq('id', r.id).is('ketua_tim', null).is('anggota', null);
+        if (error) throw error;
+      }
       // Patroli yang sudah ada tapi pernah dibatalkan (di Sampah) dimunculkan lagi; isinya tidak ditimpa.
       const { error: eS } = await sb.from('patroli').update({ dihapus_pada: null }).in('id', s.patroli.map(r => r.id)).not('dihapus_pada', 'is', null);
       if (eS) throw eS;
@@ -526,9 +538,12 @@ const Kelola = (() => {
       const tambah = (k, konteks) => { if (k && !kodeDiData.has(k)) kodeDiData.set(k, konteks || ''); };
       // shortcut: ambil semua temuan JSON sekaligus (maks 10.000); pindah ke fungsi SQL bila data JSON jauh lebih besar.
       const { data: t, error: e1 } = await sb.from('temuan_patroli').select('atribut').not('atribut', 'is', null).limit(10000);
-      const { data: p, error: e2 } = await sb.from('patroli').select('kode_tim,kode_mandat,kode_transportasi');
+      const { data: p, error: e2 } = await sb.from('patroli').select('kode_tim,kode_mandat,kode_transportasi,ketua_tim,anggota');
       if (e1 || e2) throw e1 || e2;
-      for (const r of p) [r.kode_tim, r.kode_mandat, r.kode_transportasi].forEach(k => tambah(k));
+      for (const r of p) {
+        [r.kode_tim, r.kode_mandat, r.kode_transportasi].forEach(k => tambah(k));
+        for (const k of `${r.ketua_tim || ''} ${r.anggota || ''}`.match(KODE_ANGGOTA) || []) tambah(k, k === r.ketua_tim ? 'ketua tim' : 'anggota patroli');
+      }
       for (const { atribut: m } of t) {
         tambah(m.tim); tambah(m.kat);
         for (const [ak, v] of Object.entries(m.atr || {})) {
@@ -820,10 +835,16 @@ const Kelola = (() => {
       }
       return hasil;
     };
-    return {
-      temuan: await ambil('temuan_patroli', 'id,nama,info_lain,nama_kapal:atribut->>a_boatname,nakhoda:atribut->>a_captain', idTemuan),
-      patroli: await ambil('patroli', 'id,ketua_tim,anggota', idPatroli)
-    };
+    const patroli = await ambil('patroli', 'id,ketua_tim,anggota', idPatroli);
+    // Data HP menyimpan kode anggota (e:...); diganti nama dari kamus, kode tanpa nama tetap terlihat supaya bisa diisi.
+    if (Object.values(patroli).some(r => /e:[0-9a-f]/.test(`${r.ketua_tim} ${r.anggota}`))) {
+      const { data, error } = await sb.from('kamus').select('kode,label').like('kode', 'e:%');
+      if (error) throw error;
+      const nama = Object.fromEntries(data.filter(r => r.label).map(r => [r.kode, r.label]));
+      const ganti = s => s && s.replace(KODE_ANGGOTA, k => nama[k] || `kode ${k.slice(2, 8)} (belum bernama)`);
+      for (const r of Object.values(patroli)) { r.ketua_tim = ganti(r.ketua_tim); r.anggota = ganti(r.anggota); }
+    }
+    return { temuan: await ambil('temuan_patroli', 'id,nama,info_lain,nama_kapal:atribut->>a_boatname,nakhoda:atribut->>a_captain', idTemuan), patroli };
   }
 
   return { buka, adminAktif, dataPrivat };
