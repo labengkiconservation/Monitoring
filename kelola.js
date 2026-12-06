@@ -251,7 +251,13 @@ const Kelola = (() => {
     if (/\.(geo)?json$/i.test(file.name)) {
       // GeoJSON gabungan SMART Desktop (properti patrol_id + layer) memakai pratinjau tabel; selain itu JSON SMART Mobile.
       const h = Impor.parseGabungan(await file.text());
-      return h ? tampilkanTabel(h, file.name, 'kPesanFile') : pilihJson(file);
+      if (!h) return pilihJson(file);
+      tampilkanTabel(h, file.name, 'kPesanFile');
+      try {
+        const u = await unggahanGanda(file.name);
+        if (u) { $k('kUnggah').disabled = true; pesan('kPesanFile', 'gagal', pesanGanda(u) + ' Batalkan unggahan lama di tab Riwayat bila ingin mengganti isinya.'); }
+      } catch (err) { pesan('kPesanFile', 'gagal', esc(err.message)); $k('kUnggah').disabled = true; }
+      return;
     }
     pesan('kPesanFile', 'info', 'Membaca file…');
     try { tampilkanTabel(await Impor.baca(file), file.name, 'kPesanFile'); }
@@ -396,11 +402,38 @@ const Kelola = (() => {
     tabel.querySelectorAll('[data-kolom]').forEach(s => { (target[s.dataset.kolom] ??= {}).kolom = s.value; });
   }
 
+  // Satu file SMART = satu unggahan. "nama (1).json" hasil unduh ganda dianggap sama;
+  // unggahan yang sudah dibatalkan (tidak ada data aktif) boleh diunggah lagi.
+  const namaBaku = n => String(n || '').toLowerCase().replace(/\s*\(\d+\)(?=\.[^.]+$)/, '').trim();
+  async function unggahanGanda(nama) {
+    const { data, error } = await sb.from('unggahan').select('id,nama_file,dibuat_pada,dibuat_oleh').order('dibuat_pada', { ascending: false }).limit(5000);
+    if (error) throw error;
+    for (const u of data.filter(u => namaBaku(u.nama_file) === namaBaku(nama))) {
+      const n = await Promise.all(['temuan_patroli', 'patroli'].map(t =>
+        sb.from(t).select('id', { count: 'exact', head: true }).eq('batch_id', u.id).is('dihapus_pada', null).then(r => r.count ?? 0)));
+      if (n[0] + n[1]) return u;
+    }
+    return null;
+  }
+  const pesanGanda = u => `File <b>${esc(u.nama_file)}</b> sudah diunggah pada ${tglTampil(u.dibuat_pada)}${u.dibuat_oleh ? ` oleh ${esc(u.dibuat_oleh)}` : ''}. Ditolak supaya data tidak ganda.`;
+  // Patroli lama yang diunggah sebelum kode karyawan disimpan: isi ketua & anggota yang masih kosong.
+  async function lengkapiKaryawan(patroli) {
+    let n = 0;
+    for (const r of patroli.filter(r => r.ketua_tim || r.anggota)) {
+      const { data, error } = await sb.from('patroli').update({ ketua_tim: r.ketua_tim, anggota: r.anggota }).eq('id', r.id).is('ketua_tim', null).is('anggota', null).select('id');
+      if (error) throw error;
+      n += data.length;
+    }
+    return n;
+  }
+  let jsonGanda = null;
+
   async function pilihJson(file) {
     pesan('kPesanFile', 'info', 'Membaca JSON…');
     try {
       jsonHasil = Impor.parseSmartJson(await file.text());
       await muatKamus();
+      jsonGanda = await unggahanGanda(file.name);
     } catch (e) { return pesan('kPesanFile', 'gagal', esc(e.message)); }
     pesan('kPesanFile', '', '');
     namaFileUnggah = file.name; draf = {};
@@ -413,7 +446,8 @@ const Kelola = (() => {
     $k('kJDaftarKawasan').innerHTML = unik(semua.map(r => r.kawasan)).map(k => `<option value="${esc(k)}">`).join('');
     if (!$k('kJKawasan').value) $k('kJKawasan').value = (file.name.match(/^([a-z0-9 ]+?)_SMDATA/i)?.[1] || '').replace(/^./, c => c.toUpperCase());
     gambarKodeJson();
-    $k('kJUnggah').disabled = false; $k('kJBatal').disabled = false; pesan('kJPesan', '', '');
+    $k('kJUnggah').disabled = false; $k('kJBatal').disabled = false;
+    pesan('kJPesan', jsonGanda ? 'gagal' : '', jsonGanda ? pesanGanda(jsonGanda) + ' Tombol Unggah hanya menyimpan nama kode dan melengkapi kode karyawan patroli lama; tidak ada temuan atau patroli baru.' : '');
     $k('kPratinjauJson').hidden = false;
   }
   function gambarKodeJson() {
@@ -468,17 +502,18 @@ const Kelola = (() => {
     try {
       await simpanKamus(draf); await muatKamus(); draf = {};
       const s = Impor.susunJson(jsonHasil, kamus, kawasan);
+      if (jsonGanda) {
+        const n = await lengkapiKaryawan(s.patroli);
+        berubah = berubah || n > 0;
+        return pesan('kJPesan', 'ok', pesanGanda(jsonGanda) + ` Nama kode disimpan; kode karyawan dilengkapi untuk <b>${n}</b> patroli.`);
+      }
       const { data: u, error: eU } = await sb.from('unggahan').insert({ nama_file: namaFileUnggah, jumlah_baris: s.temuan.length }).select('id').single();
       if (eU) throw eU;
       batch = u.id;
       const { data: p, error: eP } = await sb.from('patroli').upsert(s.patroli.map(r => ({ ...r, batch_id: batch })), { onConflict: 'id', ignoreDuplicates: true }).select('id');
       if (eP) throw eP;
       nPatroli = p.length;
-      // Patroli lama yang diunggah sebelum kode anggota disimpan: isi ketua & anggota yang masih kosong.
-      for (const r of s.patroli.filter(r => r.ketua_tim || r.anggota)) {
-        const { error } = await sb.from('patroli').update({ ketua_tim: r.ketua_tim, anggota: r.anggota }).eq('id', r.id).is('ketua_tim', null).is('anggota', null);
-        if (error) throw error;
-      }
+      await lengkapiKaryawan(s.patroli);
       // Patroli yang sudah ada tapi pernah dibatalkan (di Sampah) dimunculkan lagi; isinya tidak ditimpa.
       const { error: eS } = await sb.from('patroli').update({ dihapus_pada: null }).in('id', s.patroli.map(r => r.id)).not('dihapus_pada', 'is', null);
       if (eS) throw eS;
