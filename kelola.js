@@ -130,6 +130,8 @@ const Kelola = (() => {
             <h3>Kamus kode SMART</h3>
             <p class="k-ket">Nama untuk kode UUID dari file JSON SMART Mobile. Kode yang muncul di data tapi belum bernama ditandai kuning.
               Setelah mengubah nama, klik <b>Terapkan ke semua data JSON</b> supaya temuan dan patroli lama ikut berubah.</p>
+            <div style="margin:0 0 12px"><label for="kKPaket">Isi dari paket SMART Mobile (.zip atau patrol_metadata.json): nama karyawan, tim, mandat, transportasi</label>
+              <input type="file" id="kKPaket" accept=".zip,.json"></div>
             <div class="k-tabel" style="max-height:480px"><table id="kTKamus"></table></div>
             <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
               <button class="k-btn" id="kKSimpan">Simpan kamus</button>
@@ -350,9 +352,9 @@ const Kelola = (() => {
   });
 
   // ---------- input JSON SMART Mobile ----------
-  const URUT_JENIS = ['anggota', 'tim', 'kategori', 'atribut', 'pilihan', 'mandat', 'transportasi', 'lain'];
+  const URUT_JENIS = ['karyawan', 'tim', 'kategori', 'atribut', 'pilihan', 'mandat', 'transportasi', 'lain'];
   const jenisKode = k => k.startsWith('c:') ? 'kategori' : k.startsWith('a:') ? 'atribut' : /^[lt]:/.test(k) ? 'pilihan'
-    : k.startsWith('e:') ? 'anggota' : k.startsWith('pt:') ? 'tim' : k.startsWith('pm:') ? 'mandat' : k.startsWith('tt:') ? 'transportasi' : 'lain';
+    : k.startsWith('e:') ? 'karyawan' : k.startsWith('pt:') ? 'tim' : k.startsWith('pm:') ? 'mandat' : k.startsWith('tt:') ? 'transportasi' : 'lain';
   const pendek = k => k.length > 14 ? k.slice(0, 12) + '…' : k;
   const KODE_ANGGOTA = /e:[0-9a-f]{32}/g;
   let kamus = {}, jsonHasil = null, draf = {};
@@ -542,7 +544,7 @@ const Kelola = (() => {
       if (e1 || e2) throw e1 || e2;
       for (const r of p) {
         [r.kode_tim, r.kode_mandat, r.kode_transportasi].forEach(k => tambah(k));
-        for (const k of `${r.ketua_tim || ''} ${r.anggota || ''}`.match(KODE_ANGGOTA) || []) tambah(k, k === r.ketua_tim ? 'ketua tim' : 'anggota patroli');
+        for (const k of `${r.ketua_tim || ''} ${r.anggota || ''}`.match(KODE_ANGGOTA) || []) tambah(k, k === r.ketua_tim ? 'karyawan, dipilih sebagai pemimpin' : 'karyawan');
       }
       for (const { atribut: m } of t) {
         tambah(m.tim); tambah(m.kat);
@@ -559,6 +561,23 @@ const Kelola = (() => {
       pesan('kPesanKamus', kosong ? 'info' : '', kosong ? `${kosong} kode belum bernama.` : '');
     } catch (e) { pesan('kPesanKamus', 'gagal', esc(e.message)); }
   }
+  // Paket SMART: kode yang belum bernama diisi; nama yang sudah diisi admin tidak ditimpa.
+  $k('kKPaket').addEventListener('change', async e => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    try {
+      pesan('kPesanKamus', 'info', 'Membaca paket…');
+      const { proyek, kode } = await Impor.bacaPaketSmart(file);
+      await muatKamus();
+      const baru = Object.fromEntries(Object.entries(kode).filter(([k]) => !kamus[k]?.label).map(([k, label]) => [k, { label, kolom: kamus[k]?.kolom }]));
+      const beda = Object.entries(kode).filter(([k, l]) => kamus[k]?.label && kamus[k].label !== l);
+      const n = await simpanKamus(baru);
+      await muatKamusTab();
+      const nKar = Object.keys(kode).filter(k => k.startsWith('e:')).length;
+      pesan('kPesanKamus', 'ok', `Paket <b>${esc(proyek)}</b>: ${nKar} karyawan, ${Object.keys(kode).length} kode. <b>${n}</b> nama baru disimpan.` +
+        (beda.length ? ` ${beda.length} kode sudah punya nama lain dan tidak ditimpa: ${beda.map(([k, l]) => `${esc(kamus[k].label)} (paket: ${esc(l)})`).join(', ')}.` : ''));
+    } catch (err) { pesan('kPesanKamus', 'gagal', esc(err.message)); }
+  });
   $k('kKSimpan').addEventListener('click', async () => {
     const entri = {}; bacaInputKode($k('kTKamus'), entri);
     try { const n = await simpanKamus(entri); await muatKamusTab(); pesan('kPesanKamus', 'ok', `${n} kode disimpan. Klik "Terapkan ke semua data JSON" untuk memperbarui data lama.`); }

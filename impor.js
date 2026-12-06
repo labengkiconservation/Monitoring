@@ -319,7 +319,7 @@ const Impor = (() => {
       // Anggota patroli di HP hanya berupa kode SMART (e:...); namanya diisi admin lewat kamus.
       const kodeAnggota = Object.keys(s0).filter(k => k.startsWith('e:') && s0[k] === true);
       const kodeKetua = typeof s0.SMART_Leader === 'string' && s0.SMART_Leader.startsWith('e:') ? s0.SMART_Leader : null;
-      [...new Set([kodeKetua, ...kodeAnggota])].forEach(k => catat(k, 'anggota', k === kodeKetua ? 'ketua tim' : 'anggota patroli'));
+      [...new Set([kodeKetua, ...kodeAnggota])].forEach(k => catat(k, 'karyawan', k === kodeKetua ? 'karyawan, dipilih sebagai pemimpin' : 'karyawan'));
       const obs = fs.filter(f => f.properties.sighting.SMART_ObservationType === 'Observation');
       patroli.push({
         id, kodeTim: s0.SMART_Team || null, kodeMandat: s0.SMART_Mandate || null, kodeTransportasi: s0.SMART_PatrolTransport || null,
@@ -580,5 +580,49 @@ const Impor = (() => {
     return 'uji impor selesai (lihat console untuk assertion gagal)';
   }
 
-  return { muatXlsx, baca, olahBaris, olahMaster, rapikanNama, jamLonggar, ambilAppsScript, uji, WAJIB, parseSmartJson, parseGabungan, susunJson, labelTemuan, labelPatroli, KOLOM_ATRIBUT, dalamBatas, kompresFoto };
+  // ================= Paket SMART Mobile (.zip dari SMART Desktop) =================
+  // patrol_metadata.json memuat nama untuk kode karyawan (e:), tim (pt:), mandat (pm:), transportasi (tt:), stasiun (ps:).
+  async function bukaZip(buf, namaFile) {
+    const v = new DataView(buf), u8 = new Uint8Array(buf);
+    let e = u8.length - 22;
+    while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw new Error('File bukan ZIP.');
+    let o = v.getUint32(e + 16, true);
+    for (let i = 0, n = v.getUint16(e + 10, true); i < n; i++) {
+      const metode = v.getUint16(o + 10, true), ukuran = v.getUint32(o + 20, true), lokal = v.getUint32(o + 42, true);
+      const pNama = v.getUint16(o + 28, true), nama = new TextDecoder().decode(u8.subarray(o + 46, o + 46 + pNama));
+      o += 46 + pNama + v.getUint16(o + 30, true) + v.getUint16(o + 32, true);
+      if (nama.split('/').pop() !== namaFile) continue;
+      const awal = lokal + 30 + v.getUint16(lokal + 26, true) + v.getUint16(lokal + 28, true), isi = u8.subarray(awal, awal + ukuran);
+      if (metode === 0) return new TextDecoder().decode(isi);
+      if (metode !== 8) throw new Error(`Metode kompresi ZIP ${metode} belum didukung.`);
+      return new Response(new Blob([isi]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    }
+    return null;
+  }
+  const AWALAN_PAKET = { SMART_Employees: 'e:', SMART_Team: 'pt:', SMART_Mandate: 'pm:', SMART_PatrolTransport: 'tt:', SMART_Station: 'ps:' };
+  // File .zip paket atau patrol_metadata.json -> { proyek, kode: { 'e:uuid': 'Nama' } }
+  async function bacaPaketSmart(file) {
+    let meta, proyek = file.name;
+    if (/\.json$/i.test(file.name)) meta = await file.text();
+    else {
+      const buf = await file.arrayBuffer();
+      meta = await bukaZip(buf, 'patrol_metadata.json');
+      if (!meta) throw new Error('patrol_metadata.json tidak ada di ZIP. Pilih file paket SMART Mobile.');
+      try { proyek = JSON.parse(await bukaZip(buf, 'project.json')).projectName || proyek; } catch { /* nama proyek opsional */ }
+    }
+    const kode = {};
+    for (const bagian of JSON.parse(meta)) for (const [kunci, def] of Object.entries(bagian)) {
+      const awalan = AWALAN_PAKET[kunci];
+      if (!awalan) continue;
+      for (const op of def.options || []) {
+        const label = String(op.label_id || op.label || op.label_default || '').replace(/\s*-\s*$/, '').trim(); // "Hasran -" -> "Hasran"
+        if (op.uuid && label) kode[awalan + op.uuid] = label;
+      }
+    }
+    if (!Object.keys(kode).length) throw new Error('Tidak ada daftar karyawan/tim di paket ini.');
+    return { proyek, kode };
+  }
+
+  return { muatXlsx, bacaPaketSmart, baca, olahBaris, olahMaster, rapikanNama, jamLonggar, ambilAppsScript, uji, WAJIB, parseSmartJson, parseGabungan, susunJson, labelTemuan, labelPatroli, KOLOM_ATRIBUT, dalamBatas, kompresFoto };
 })();
